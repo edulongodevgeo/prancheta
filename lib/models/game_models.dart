@@ -2,6 +2,51 @@ import 'dart:ui';
 
 enum TeamSide { yellow, blue }
 
+enum MatchLength {
+  quick30(
+    label: '30 SEG',
+    description: 'Rápida e intensa',
+    halfSeconds: 15,
+    paceMultiplier: 1.30,
+  ),
+  cadenced60(
+    label: '1 MIN',
+    description: 'Mais lenta e cadenciada',
+    halfSeconds: 30,
+    paceMultiplier: .92,
+  );
+
+  const MatchLength({
+    required this.label,
+    required this.description,
+    required this.halfSeconds,
+    required this.paceMultiplier,
+  });
+
+  final String label;
+  final String description;
+  final int halfSeconds;
+  final double paceMultiplier;
+}
+
+class TeamIdentity {
+  TeamIdentity({required this.name, required this.color});
+
+  String name;
+  Color color;
+
+  Color get foreground => color.computeLuminance() > .48
+      ? const Color(0xFF111111)
+      : const Color(0xFFFFFFFF);
+
+  TeamIdentity copy() => TeamIdentity(name: name, color: color);
+}
+
+List<TeamIdentity> defaultTeamIdentities() => [
+  TeamIdentity(name: 'AMARELOS', color: const Color(0xFFFFE600)),
+  TeamIdentity(name: 'AZUIS', color: const Color(0xFF2055FF)),
+];
+
 extension TeamSideX on TeamSide {
   String get name => this == TeamSide.yellow ? 'AMARELOS' : 'AZUIS';
   Color get color => this == TeamSide.yellow
@@ -13,14 +58,83 @@ extension TeamSideX on TeamSide {
   int get direction => this == TeamSide.yellow ? 1 : -1;
 }
 
-class PlayerRating {
-  PlayerRating({required this.number, required this.role, this.rating = 70});
-  final int number;
-  String role;
-  int rating;
+class PlayerAttributes {
+  PlayerAttributes({
+    this.finishing = 70,
+    this.passing = 70,
+    this.defense = 70,
+    this.speed = 70,
+    this.dribbling = 70,
+    this.goalkeeping = 0,
+  });
 
-  PlayerRating copy() =>
-      PlayerRating(number: number, role: role, rating: rating);
+  int finishing;
+  int passing;
+  int defense;
+  int speed;
+  int dribbling;
+  int goalkeeping;
+
+  PlayerAttributes copy() => PlayerAttributes(
+    finishing: finishing,
+    passing: passing,
+    defense: defense,
+    speed: speed,
+    dribbling: dribbling,
+    goalkeeping: goalkeeping,
+  );
+
+  void setAll(int value, {required bool isGoalkeeper}) {
+    finishing = value;
+    passing = value;
+    defense = value;
+    speed = value;
+    dribbling = isGoalkeeper ? 0 : value;
+    goalkeeping = isGoalkeeper ? value : 0;
+  }
+
+  int overall({required bool isGoalkeeper}) {
+    final values = [finishing, passing, defense, speed];
+    if (!isGoalkeeper) values.add(dribbling);
+    if (isGoalkeeper) values.add(goalkeeping);
+    return (values.reduce((a, b) => a + b) / values.length).round();
+  }
+}
+
+class PlayerRating {
+  PlayerRating({
+    required this.number,
+    required this.role,
+    String? nickname,
+    PlayerAttributes? attributes,
+    int rating = 70,
+  }) : nickname = nickname ?? 'Jogador $number',
+       attributes =
+           attributes ??
+           PlayerAttributes(
+             dribbling: role == 'GOL' ? 0 : rating,
+             goalkeeping: role == 'GOL' ? rating : 0,
+           ) {
+    if (attributes == null && rating != 70) {
+      this.attributes.setAll(rating, isGoalkeeper: role == 'GOL');
+    }
+  }
+
+  int number;
+  String nickname;
+  String role;
+  final PlayerAttributes attributes;
+
+  bool get isGoalkeeper => role == 'GOL';
+  int get rating => attributes.overall(isGoalkeeper: isGoalkeeper);
+  set rating(int value) => attributes.setAll(value, isGoalkeeper: isGoalkeeper);
+
+  PlayerRating copy() => PlayerRating(
+    number: number,
+    nickname: nickname,
+    role: role,
+    attributes: attributes.copy(),
+  );
 }
 
 class MatchPlayer {
@@ -36,6 +150,7 @@ class MatchPlayer {
   final PlayerRating data;
   Offset position;
   Offset home;
+  Offset movementVelocity = Offset.zero;
   int foulsCommitted = 0;
   int yellowCards = 0;
   bool sentOff = false;

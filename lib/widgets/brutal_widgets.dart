@@ -88,42 +88,75 @@ class BrutalButton extends StatelessWidget {
 }
 
 class AppBrand extends StatelessWidget {
-  const AppBrand({super.key, this.compact = false});
+  const AppBrand({super.key, this.compact = false, this.onTap});
   final bool compact;
+  final VoidCallback? onTap;
   @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Container(
-        width: compact ? 34 : 42,
-        height: compact ? 34 : 42,
-        decoration: BoxDecoration(
-          color: signalRed,
-          border: Border.all(color: ink, width: 3),
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.zero,
+    child: Row(
+      children: [
+        Container(
+          width: compact ? 34 : 42,
+          height: compact ? 34 : 42,
+          decoration: BoxDecoration(
+            color: signalRed,
+            border: Border.all(color: ink, width: 3),
+          ),
+          child: Icon(Icons.sports_soccer, size: compact ? 21 : 26),
         ),
-        child: Icon(Icons.sports_soccer, size: compact ? 21 : 26),
-      ),
-      const SizedBox(width: 10),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'PRANCHETA',
-            style: TextStyle(
-              fontSize: compact ? 17 : 21,
-              fontWeight: FontWeight.w900,
-              height: .95,
+        const SizedBox(width: 10),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'PRANCHETA',
+              style: TextStyle(
+                fontSize: compact ? 17 : 21,
+                fontWeight: FontWeight.w900,
+                height: .95,
+              ),
             ),
-          ),
-          Text(
-            'FUTEBOL SIMULADO',
-            style: TextStyle(
-              fontSize: compact ? 8 : 9,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 1.5,
+            Text(
+              'FUTEBOL SIMULADO',
+              style: TextStyle(
+                fontSize: compact ? 8 : 9,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.5,
+              ),
             ),
-          ),
-        ],
-      ),
-    ],
+          ],
+        ),
+      ],
+    ),
   );
+}
+
+Future<void> confirmReturnHome(BuildContext context) async {
+  final leave = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      shape: const RoundedRectangleBorder(
+        side: BorderSide(color: ink, width: 3),
+      ),
+      title: const Text('VOLTAR À TELA INICIAL?'),
+      content: const Text(
+        'As alterações desta tela que ainda não foram salvas serão descartadas.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('PERMANECER'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('IR PARA A HOME'),
+        ),
+      ],
+    ),
+  );
+  if (leave == true && context.mounted) {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
 }

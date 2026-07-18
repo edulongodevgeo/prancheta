@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../game/match_audio.dart';
+import '../data/match_history_repository.dart';
 import '../game/match_engine.dart';
 import '../game/pitch_painter.dart';
 import '../game/simulation_stats.dart';
 import '../models/game_models.dart';
+import '../models/saved_match.dart';
 import '../widgets/brutal_widgets.dart';
 import '../widgets/celebration_overlay.dart';
+import '../widgets/match_share_card.dart';
 
 class MatchScreen extends StatefulWidget {
   const MatchScreen({
@@ -16,23 +18,28 @@ class MatchScreen extends StatefulWidget {
     required this.yellowFormation,
     required this.blueFormation,
     required this.simulationCount,
+    required this.yellowIdentity,
+    required this.blueIdentity,
+    required this.matchLength,
   });
   final List<PlayerRating> yellow;
   final List<PlayerRating> blue;
   final TacticalFormation yellowFormation;
   final TacticalFormation blueFormation;
   final int simulationCount;
+  final TeamIdentity yellowIdentity;
+  final TeamIdentity blueIdentity;
+  final MatchLength matchLength;
   @override
   State<MatchScreen> createState() => _MatchScreenState();
 }
 
 class _MatchScreenState extends State<MatchScreen> {
+  final _historyRepository = MatchHistoryRepository();
   late final MatchEngine engine;
-  late final MatchAudio audio;
   int _lastEventSerial = -1;
   int _goalFxSerial = 0;
   bool _showGoalFx = false;
-  bool _muted = false;
   bool _finalModalShown = false;
   bool _calculatingBatch = false;
   int _calculatedSimulations = 0;
@@ -45,15 +52,16 @@ class _MatchScreenState extends State<MatchScreen> {
       blue: widget.blue,
       yellowFormation: widget.yellowFormation,
       blueFormation: widget.blueFormation,
+      yellowIdentity: widget.yellowIdentity,
+      blueIdentity: widget.blueIdentity,
+      matchLength: widget.matchLength,
     );
-    audio = MatchAudio(engine);
     engine.addListener(_handleEngineEvent);
   }
 
   @override
   void dispose() {
     engine.removeListener(_handleEngineEvent);
-    unawaited(audio.dispose());
     engine.dispose();
     super.dispose();
   }
@@ -73,7 +81,6 @@ class _MatchScreenState extends State<MatchScreen> {
 
     if (engine.isFinished && !_finalModalShown) {
       _finalModalShown = true;
-      unawaited(audio.stopCrowd());
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _completeSimulationBatch();
       });
@@ -81,10 +88,7 @@ class _MatchScreenState extends State<MatchScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _togglePlay() async {
-    await audio.startCrowd();
-    engine.toggle();
-  }
+  void _togglePlay() => engine.toggle();
 
   void _restartMatch() {
     _finalModalShown = false;
@@ -108,6 +112,9 @@ class _MatchScreenState extends State<MatchScreen> {
           blue: widget.blue,
           yellowFormation: widget.yellowFormation,
           blueFormation: widget.blueFormation,
+          yellowIdentity: widget.yellowIdentity,
+          blueIdentity: widget.blueIdentity,
+          matchLength: widget.matchLength,
         );
         simulation.skipToEnd();
         _batchScores.add(
@@ -128,7 +135,6 @@ class _MatchScreenState extends State<MatchScreen> {
   }
 
   void _skipSimulation() {
-    unawaited(audio.stopCrowd());
     engine.skipToEnd();
   }
 
@@ -159,7 +165,10 @@ class _MatchScreenState extends State<MatchScreen> {
                           ),
                         ),
                         const SizedBox(width: 9),
-                        const AppBrand(compact: true),
+                        AppBrand(
+                          compact: true,
+                          onTap: () => confirmReturnHome(context),
+                        ),
                         const Spacer(),
                         Text(
                           '${engine.half}ºT',
@@ -185,23 +194,6 @@ class _MatchScreenState extends State<MatchScreen> {
                               fontSize: 17,
                               fontWeight: FontWeight.w900,
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        IconButton(
-                          onPressed: () async {
-                            await audio.toggleMute();
-                            if (mounted) setState(() => _muted = !_muted);
-                          },
-                          icon: Icon(
-                            _muted ? Icons.volume_off : Icons.volume_up,
-                            size: 19,
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          style: IconButton.styleFrom(
-                            side: const BorderSide(color: ink, width: 2),
-                            shape: const RoundedRectangleBorder(),
-                            backgroundColor: Colors.white,
                           ),
                         ),
                       ],
@@ -230,11 +222,7 @@ class _MatchScreenState extends State<MatchScreen> {
                     child: LayoutBuilder(
                       builder: (context, constraints) => Center(
                         child: AspectRatio(
-                          aspectRatio:
-                              constraints.maxWidth / constraints.maxHeight >
-                                  1.45
-                              ? 1.72
-                              : 1.15,
+                          aspectRatio: .64,
                           child: CustomPaint(painter: PitchPainter(engine)),
                         ),
                       ),
@@ -341,9 +329,9 @@ class _MatchScreenState extends State<MatchScreen> {
     final yellowWon = engine.score[0] > engine.score[1];
     final blueWon = engine.score[1] > engine.score[0];
     final title = yellowWon
-        ? 'AMARELOS VENCEM!'
+        ? '${widget.yellowIdentity.name} VENCE!'
         : blueWon
-        ? 'AZUIS VENCEM!'
+        ? '${widget.blueIdentity.name} VENCE!'
         : 'DEU EMPATE!';
     await showDialog<void>(
       context: context,
@@ -434,6 +422,19 @@ class _MatchScreenState extends State<MatchScreen> {
                         ),
                         const SizedBox(height: 12),
                         BrutalButton(
+                          label: 'SALVAR NO HISTÓRICO',
+                          icon: Icons.bookmark_add_outlined,
+                          onPressed: () => _saveResult(series),
+                        ),
+                        const SizedBox(height: 10),
+                        BrutalButton(
+                          label: 'CRIAR CARD / WHATSAPP',
+                          icon: Icons.ios_share,
+                          color: Colors.white,
+                          onPressed: () => _shareResult(series),
+                        ),
+                        const SizedBox(height: 10),
+                        BrutalButton(
                           label: 'JOGAR REVANCHE',
                           icon: Icons.replay,
                           onPressed: () {
@@ -467,10 +468,10 @@ class _MatchScreenState extends State<MatchScreen> {
     final leader = stats.leader;
     final title = leader == null
         ? 'SÉRIE EQUILIBRADA!'
-        : '${leader.name} VENCERAM MAIS!';
+        : '${engine.teamName(leader)} VENCEU MAIS!';
     final perspective = leader == null
-        ? 'ORDEM: AMARELOS × AZUIS'
-        : 'ORDEM: ${leader.name} × ADVERSÁRIO';
+        ? 'ORDEM: ${widget.yellowIdentity.name} × ${widget.blueIdentity.name}'
+        : 'ORDEM: ${engine.teamName(leader)} × ADVERSÁRIO';
 
     await showDialog<void>(
       context: context,
@@ -523,7 +524,7 @@ class _MatchScreenState extends State<MatchScreen> {
                       children: [
                         Expanded(
                           child: _outcomeBox(
-                            'AMARELOS',
+                            widget.yellowIdentity.name,
                             stats.yellowWins,
                             signalYellow,
                             ink,
@@ -541,7 +542,7 @@ class _MatchScreenState extends State<MatchScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: _outcomeBox(
-                            'AZUIS',
+                            widget.blueIdentity.name,
                             stats.blueWins,
                             signalBlue,
                             Colors.white,
@@ -584,6 +585,19 @@ class _MatchScreenState extends State<MatchScreen> {
                           ),
                         ),
                         const SizedBox(height: 12),
+                        BrutalButton(
+                          label: 'SALVAR NO HISTÓRICO',
+                          icon: Icons.bookmark_add_outlined,
+                          onPressed: () => _saveResult(stats),
+                        ),
+                        const SizedBox(height: 10),
+                        BrutalButton(
+                          label: 'CRIAR CARD / WHATSAPP',
+                          icon: Icons.ios_share,
+                          color: Colors.white,
+                          onPressed: () => _shareResult(stats),
+                        ),
+                        const SizedBox(height: 10),
                         BrutalButton(
                           label: 'SIMULAR NOVAMENTE',
                           icon: Icons.replay,
@@ -670,6 +684,110 @@ class _MatchScreenState extends State<MatchScreen> {
       ? value.toInt().toString()
       : value.toStringAsFixed(1).replaceFirst('.', ',');
 
+  SavedMatch _snapshot(
+    SimulationStats stats, {
+    required String title,
+    String notes = '',
+  }) => SavedMatch(
+    id: DateTime.now().microsecondsSinceEpoch.toString(),
+    title: title,
+    notes: notes,
+    createdAt: DateTime.now(),
+    yellowFormation: widget.yellowFormation.name,
+    blueFormation: widget.blueFormation.name,
+    yellowTeamName: widget.yellowIdentity.name,
+    blueTeamName: widget.blueIdentity.name,
+    yellowTeamColor: widget.yellowIdentity.color.toARGB32(),
+    blueTeamColor: widget.blueIdentity.color.toARGB32(),
+    scores: List.unmodifiable(stats.scores),
+    metrics: MatchMetrics(
+      yellowPossession: engine.yellowPossession,
+      shots: List.unmodifiable(engine.shots),
+      corners: List.unmodifiable(engine.corners),
+      fouls: List.unmodifiable(engine.fouls),
+      throwIns: List.unmodifiable(engine.throwIns),
+      yellowCards: List.unmodifiable(engine.yellowCards),
+      redCards: List.unmodifiable(engine.redCards),
+    ),
+    yellowPlayers: widget.yellow.map(SavedPlayer.fromPlayer).toList(),
+    bluePlayers: widget.blue.map(SavedPlayer.fromPlayer).toList(),
+  );
+
+  String _defaultSnapshotTitle(SimulationStats stats) =>
+      stats.scores.length == 1
+      ? '${widget.yellowIdentity.name} ${stats.scores.first.yellowGoals} × ${stats.scores.first.blueGoals} ${widget.blueIdentity.name}'
+      : '${stats.scores.length} simulações — ${stats.leader == null ? 'Série equilibrada' : engine.teamName(stats.leader!)}';
+
+  Future<void> _saveResult(SimulationStats stats) async {
+    final titleController = TextEditingController(
+      text: _defaultSnapshotTitle(stats),
+    );
+    final notesController = TextEditingController();
+    final values = await showDialog<(String, String)>(
+      context: context,
+      builder: (saveContext) => AlertDialog(
+        shape: const RoundedRectangleBorder(
+          side: BorderSide(color: ink, width: 3),
+        ),
+        title: const Text('SALVAR PARTIDA'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleController,
+                maxLength: 50,
+                decoration: const InputDecoration(
+                  labelText: 'Nome do cenário',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: notesController,
+                maxLength: 180,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Anotações (opcional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(saveContext),
+            child: const Text('CANCELAR'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final title = titleController.text.trim();
+              if (title.isEmpty) return;
+              Navigator.pop(saveContext, (title, notesController.text.trim()));
+            },
+            child: const Text('SALVAR'),
+          ),
+        ],
+      ),
+    );
+    titleController.dispose();
+    notesController.dispose();
+    if (values == null) return;
+    await _historyRepository.save(
+      _snapshot(stats, title: values.$1, notes: values.$2),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Partida salva neste dispositivo.')),
+    );
+  }
+
+  Future<void> _shareResult(SimulationStats stats) => showMatchShareDialog(
+    context,
+    _snapshot(stats, title: _defaultSnapshotTitle(stats)),
+  );
+
   Widget _finalStat(
     String label,
     int yellow,
@@ -734,7 +852,7 @@ class _MatchScreenState extends State<MatchScreen> {
         ? [
             Flexible(
               child: Text(
-                side.name,
+                engine.teamName(side),
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: Colors.white,
@@ -751,7 +869,7 @@ class _MatchScreenState extends State<MatchScreen> {
             const SizedBox(width: 7),
             Flexible(
               child: Text(
-                side.name,
+                engine.teamName(side),
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: Colors.white,
@@ -766,7 +884,7 @@ class _MatchScreenState extends State<MatchScreen> {
     width: 15,
     height: 15,
     decoration: BoxDecoration(
-      color: side.color,
+      color: engine.teamColor(side),
       border: Border.all(color: Colors.white, width: 2),
       shape: BoxShape.circle,
     ),

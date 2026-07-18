@@ -2,11 +2,14 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import '../models/game_models.dart';
 import '../widgets/brutal_widgets.dart';
+import '../widgets/player_editor_dialog.dart';
+import '../widgets/squad_setup_pitch.dart';
 import 'formation_editor_screen.dart';
 import 'match_screen.dart';
 
 class SetupScreen extends StatefulWidget {
   const SetupScreen({super.key});
+
   @override
   State<SetupScreen> createState() => _SetupScreenState();
 }
@@ -15,10 +18,12 @@ class _SetupScreenState extends State<SetupScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
   final _teams = [defaultTeam(), defaultTeam()];
+  final _identities = defaultTeamIdentities();
   final _formations = [tacticalFormations.first, tacticalFormations.first];
   final List<TacticalFormation> _availableFormations = [...tacticalFormations];
   final _random = Random();
   int _simulationCount = 1;
+  MatchLength _matchLength = MatchLength.quick30;
 
   @override
   void initState() {
@@ -32,40 +37,100 @@ class _SetupScreenState extends State<SetupScreen>
     super.dispose();
   }
 
-  void _setAll(int value) => setState(() {
-    for (final p in _teams[_tabs.index]) {
-      p.rating = value;
+  void _setAll(int team, int value) => setState(() {
+    for (final player in _teams[team]) {
+      player.rating = value;
     }
   });
-  void _randomize() => setState(() {
-    for (final p in _teams[_tabs.index]) {
-      p.rating = 45 + _random.nextInt(51);
+
+  void _randomize(int team) => setState(() {
+    for (final player in _teams[team]) {
+      player.attributes.finishing = 45 + _random.nextInt(51);
+      player.attributes.passing = 45 + _random.nextInt(51);
+      player.attributes.defense = 45 + _random.nextInt(51);
+      player.attributes.speed = 45 + _random.nextInt(51);
+      player.attributes.dribbling = player.isGoalkeeper
+          ? 0
+          : 45 + _random.nextInt(51);
+      player.attributes.goalkeeping = player.isGoalkeeper
+          ? 45 + _random.nextInt(51)
+          : 0;
     }
   });
+
+  int _teamOverall(int team) =>
+      (_teams[team].fold<int>(0, (sum, player) => sum + player.rating) / 11)
+          .round();
 
   void _changeFormation(int team, TacticalFormation formation) {
     setState(() {
       _formations[team] = formation;
-      for (var i = 0; i < 11; i++) {
-        _teams[team][i].role = formation.roles[i];
+      for (var index = 0; index < 11; index++) {
+        final player = _teams[team][index];
+        final wasGoalkeeper = player.isGoalkeeper;
+        player.role = formation.roles[index];
+        if (!wasGoalkeeper && player.isGoalkeeper) {
+          player.attributes.goalkeeping = 70;
+          player.attributes.dribbling = 0;
+        } else if (wasGoalkeeper && !player.isGoalkeeper) {
+          player.attributes.goalkeeping = 0;
+          player.attributes.dribbling = 70;
+        }
       }
     });
   }
 
-  Future<void> _editFormation(int team) async {
-    final edited = await Navigator.of(context).push<TacticalFormation>(
-      MaterialPageRoute(
-        builder: (_) => FormationEditorScreen(
+  Future<void> _editPlayer(int team, int index) async {
+    final numbers = _teams[team]
+        .where((player) => player != _teams[team][index])
+        .map((player) => player.number)
+        .toSet();
+    final updated = await showPlayerEditorDialog(
+      context: context,
+      player: _teams[team][index],
+      teamColor: _identities[team].color,
+      usedNumbers: numbers,
+    );
+    if (updated == null || !mounted) return;
+    setState(() => _teams[team][index] = updated);
+  }
+
+  void _movePlayer(int team, int index, Offset position) {
+    final customName = 'Personalizada ${team + 1}';
+    final custom = TacticalFormation(
+      name: customName,
+      style: 'Posicionamento manual direto no campo',
+      roles: [..._formations[team].roles],
+      positions: [..._formations[team].positions]..[index] = position,
+    );
+    setState(() {
+      _availableFormations.removeWhere(
+        (formation) => formation.name == customName,
+      );
+      _availableFormations.add(custom);
+      _formations[team] = custom;
+    });
+  }
+
+  Future<void> _openFormationEditor(int team) async {
+    final edited = await showDialog<TacticalFormation>(
+      context: context,
+      useSafeArea: false,
+      builder: (_) => Dialog.fullscreen(
+        child: FormationEditorScreen(
           formation: _formations[team],
           side: TeamSide.values[team],
+          identity: _identities[team],
+          players: _teams[team],
         ),
       ),
     );
     if (edited == null || !mounted) return;
-    final customName = 'Personalizada ${TeamSide.values[team].name}';
+
+    final customName = 'Personalizada ${team + 1}';
     final custom = TacticalFormation(
       name: customName,
-      style: edited.style,
+      style: 'Posicionamento manual no campo ampliado',
       roles: [...edited.roles],
       positions: [...edited.positions],
     );
@@ -74,8 +139,112 @@ class _SetupScreenState extends State<SetupScreen>
         (formation) => formation.name == customName,
       );
       _availableFormations.add(custom);
+      _formations[team] = custom;
     });
-    _changeFormation(team, custom);
+  }
+
+  Future<void> _editTeam(int team) async {
+    final controller = TextEditingController(text: _identities[team].name);
+    var selectedColor = _identities[team].color;
+    const colors = [
+      Color(0xFFFFE600),
+      Color(0xFF2055FF),
+      Color(0xFFFF3B18),
+      Color(0xFF16A05D),
+      Color(0xFF8D3BFF),
+      Color(0xFFFF7A00),
+      Color(0xFF00B8C8),
+      Color(0xFFFF4FA3),
+      Color(0xFF111111),
+      Color(0xFFF7F7F7),
+    ];
+    final updated = await showDialog<TeamIdentity>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          shape: const RoundedRectangleBorder(
+            side: BorderSide(color: ink, width: 3),
+          ),
+          title: const Text('EDITAR TIME'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: controller,
+                  maxLength: 22,
+                  decoration: const InputDecoration(
+                    labelText: 'Nome do time',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const Text(
+                  'COR DO UNIFORME',
+                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 9,
+                  runSpacing: 9,
+                  children: [
+                    for (final color in colors)
+                      GestureDetector(
+                        key: ValueKey('team-color-${color.toARGB32()}'),
+                        onTap: () =>
+                            setDialogState(() => selectedColor = color),
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: ink,
+                              width: selectedColor == color ? 5 : 2,
+                            ),
+                          ),
+                          child: selectedColor == color
+                              ? Icon(
+                                  Icons.check,
+                                  size: 18,
+                                  color: color.computeLuminance() > .48
+                                      ? ink
+                                      : Colors.white,
+                                )
+                              : null,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('CANCELAR'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final name = controller.text.trim();
+                if (name.isEmpty) return;
+                Navigator.pop(
+                  dialogContext,
+                  TeamIdentity(name: name, color: selectedColor),
+                );
+              },
+              child: const Text('SALVAR'),
+            ),
+          ],
+        ),
+      ),
+    );
+    // Aguarda a animação de fechamento deixar de usar o campo de texto.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    controller.dispose();
+    if (updated == null || !mounted) return;
+    setState(() => _identities[team] = updated);
   }
 
   @override
@@ -83,405 +252,429 @@ class _SetupScreenState extends State<SetupScreen>
     body: SafeArea(
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 9),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const AppBrand(),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 7,
-                  ),
-                  decoration: BoxDecoration(
-                    color: signalYellow,
-                    border: Border.all(color: ink, width: 3),
-                  ),
-                  child: const Text(
-                    '11 × 11\n30 SEG',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            width: double.infinity,
-            color: ink,
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
-            child: const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '01 / MONTE OS TIMES',
-                  style: TextStyle(
-                    color: signalYellow,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.4,
-                  ),
-                ),
-                SizedBox(height: 3),
-                Text(
-                  'QUEM É MELHOR?',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -1,
-                  ),
-                ),
-                Text(
-                  'As notas mudam velocidade, passes, disputas e chutes.',
-                  style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            color: Colors.white,
-            child: TabBar(
-              controller: _tabs,
-              onTap: (_) => setState(() {}),
-              indicatorWeight: 5,
-              indicatorColor: _tabs.index == 0 ? signalYellow : signalBlue,
-              labelColor: ink,
-              unselectedLabelColor: Colors.black45,
-              labelStyle: const TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 13,
-              ),
-              tabs: [
-                Tab(child: _teamTab(TeamSide.yellow)),
-                Tab(child: _teamTab(TeamSide.blue)),
-              ],
-            ),
-          ),
+          _header(),
+          _teamTabs(),
           Expanded(
             child: TabBarView(
               controller: _tabs,
-              children: [_roster(0), _roster(1)],
+              physics: const NeverScrollableScrollPhysics(),
+              children: [_teamBoard(0), _teamBoard(1)],
             ),
           ),
-          Container(
-            decoration: const BoxDecoration(
-              color: paper,
-              border: Border(top: BorderSide(color: ink, width: 3)),
-            ),
-            padding: const EdgeInsets.fromLTRB(13, 10, 13, 13),
-            child: SafeArea(
-              top: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      const Text(
-                        'QUANTAS SIMULAÇÕES?',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        onPressed: _simulationCount > 1
-                            ? () => setState(() => _simulationCount--)
-                            : null,
-                        icon: const Icon(Icons.remove, size: 18),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      Container(
-                        width: 48,
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        decoration: BoxDecoration(
-                          color: signalYellow,
-                          border: Border.all(color: ink, width: 2),
-                        ),
-                        child: Text(
-                          '$_simulationCount×',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: _simulationCount < 100
-                            ? () => setState(() => _simulationCount++)
-                            : null,
-                        icon: const Icon(Icons.add, size: 18),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                  SizedBox(
-                    height: 27,
-                    child: Slider(
-                      value: _simulationCount.toDouble(),
-                      min: 1,
-                      max: 100,
-                      divisions: 99,
-                      activeColor: signalRed,
-                      onChanged: (value) =>
-                          setState(() => _simulationCount = value.round()),
-                    ),
-                  ),
-                  const SizedBox(height: 7),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: BrutalButton(
-                          label: 'SORTEAR',
-                          icon: Icons.casino_outlined,
-                          color: Colors.white,
-                          onPressed: _randomize,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        flex: 2,
-                        child: BrutalButton(
-                          label: 'IR PARA O JOGO',
-                          icon: Icons.arrow_forward,
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => MatchScreen(
-                                yellow: _teams[0],
-                                blue: _teams[1],
-                                yellowFormation: _formations[0],
-                                blueFormation: _formations[1],
-                                simulationCount: _simulationCount,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
+          _simulationFooter(),
         ],
       ),
     ),
   );
 
-  Widget _teamTab(TeamSide side) => Row(
+  Widget _header() => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            AppBrand(compact: true, onTap: () => confirmReturnHome(context)),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              decoration: BoxDecoration(
+                color: signalYellow,
+                border: Border.all(color: ink, width: 3),
+              ),
+              child: Text(
+                '11 × 11\n${_matchLength.label}',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
+              ),
+            ),
+          ],
+        ),
+      ),
+      Container(
+        width: double.infinity,
+        color: ink,
+        padding: const EdgeInsets.fromLTRB(15, 9, 15, 10),
+        child: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '01 / FORMAÇÃO E ELENCO',
+              style: TextStyle(
+                color: signalYellow,
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.3,
+              ),
+            ),
+            Text(
+              'MONTE SUA PRANCHETA',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 21,
+                fontWeight: FontWeight.w900,
+                letterSpacing: -.7,
+              ),
+            ),
+            Text(
+              'Escolha a tática e toque nos jogadores para editar atributos.',
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 9,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  Widget _teamTabs() => Container(
+    color: Colors.white,
+    child: TabBar(
+      controller: _tabs,
+      onTap: (_) => setState(() {}),
+      indicatorWeight: 5,
+      indicatorColor: _identities[_tabs.index].color,
+      labelColor: ink,
+      unselectedLabelColor: Colors.black45,
+      labelStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+      tabs: [
+        Tab(child: _teamTab(0)),
+        Tab(child: _teamTab(1)),
+      ],
+    ),
+  );
+
+  Widget _teamTab(int team) => Row(
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
       Container(
         width: 13,
         height: 13,
         decoration: BoxDecoration(
-          color: side.color,
+          color: _identities[team].color,
           border: Border.all(color: ink, width: 2),
           shape: BoxShape.circle,
         ),
       ),
       const SizedBox(width: 7),
-      Text(side.name),
+      Flexible(
+        child: Text(_identities[team].name, overflow: TextOverflow.ellipsis),
+      ),
     ],
   );
 
-  Widget _roster(int team) => Column(
-    children: [
-      Container(
-        color: Colors.white,
-        padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
-        child: Row(
-          children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: team == 0 ? signalYellow : signalBlue,
-                border: Border.all(color: ink, width: 2),
-              ),
-              child: Icon(
-                Icons.grid_view_rounded,
-                color: team == 0 ? ink : Colors.white,
-                size: 20,
-              ),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'FORMAÇÃO TÁTICA',
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.1,
-                    ),
-                  ),
-                  DropdownButtonHideUnderline(
-                    child: DropdownButton<TacticalFormation>(
-                      value: _formations[team],
-                      isDense: true,
-                      isExpanded: true,
-                      icon: const Icon(Icons.expand_more, color: ink),
-                      style: const TextStyle(
-                        color: ink,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900,
-                        fontFamily: 'monospace',
-                      ),
-                      items: _availableFormations
-                          .map(
-                            (formation) => DropdownMenuItem(
-                              value: formation,
-                              child: Text(formation.name),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (formation) {
-                        if (formation != null) {
-                          _changeFormation(team, formation);
-                        }
-                      },
-                    ),
-                  ),
-                  Text(
-                    _formations[team].style,
-                    style: const TextStyle(
-                      fontSize: 8,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.black54,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            IconButton(
-              tooltip: 'Personalizar posições',
-              onPressed: () => _editFormation(team),
-              icon: const Icon(Icons.open_with, size: 20),
-              style: IconButton.styleFrom(
-                backgroundColor: signalYellow,
-                side: const BorderSide(color: ink, width: 2),
-                shape: const RoundedRectangleBorder(),
-              ),
-            ),
-          ],
-        ),
-      ),
-      Container(
-        color: team == 0 ? const Color(0xFFFFF8B5) : const Color(0xFFCBD5FF),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-        child: Row(
-          children: [
-            const Text(
-              'ATALHOS:',
-              style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(width: 8),
-            for (final value in [50, 70, 85])
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ActionChip(
-                  label: Text('$value'),
-                  visualDensity: VisualDensity.compact,
-                  side: const BorderSide(color: ink, width: 2),
-                  shape: const RoundedRectangleBorder(),
-                  backgroundColor: Colors.white,
-                  onPressed: () => _setAll(value),
+  Widget _teamBoard(int team) {
+    final side = TeamSide.values[team];
+    final identity = _identities[team];
+    return Column(
+      children: [
+        _formationSelector(team),
+        Container(
+          color: identity.color.withAlpha(52),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            children: [
+              const Icon(Icons.touch_app, size: 16),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  'TOQUE PARA EDITAR • ARRASTE PARA MOVER',
+                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
                 ),
               ),
-            const Spacer(),
-            Text(
-              'MÉDIA ${(_teams[team].fold<int>(0, (s, p) => s + p.rating) / 11).round()}',
-              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900),
-            ),
-          ],
+              IconButton(
+                key: ValueKey('edit-team-$team'),
+                tooltip: 'Editar nome e cor do time',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _editTeam(team),
+                icon: const Icon(Icons.edit_outlined, size: 17),
+              ),
+              Text(
+                'GERAL ${_teamOverall(team)}',
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
-      Expanded(
-        child: ListView.separated(
-          padding: const EdgeInsets.fromLTRB(12, 9, 12, 16),
-          itemCount: 11,
-          separatorBuilder: (_, _) => const SizedBox(height: 7),
-          itemBuilder: (context, i) {
-            final p = _teams[team][i];
-            final side = TeamSide.values[team];
-            return Container(
-              padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                border: Border.all(color: ink, width: 2),
+        Material(
+          color: Colors.white,
+          child: InkWell(
+            key: ValueKey('open-formation-editor-$team'),
+            onTap: () => _openFormationEditor(team),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: const BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: ink, width: 2),
+                  bottom: BorderSide(color: ink, width: 2),
+                ),
               ),
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: side.color,
-                      border: Border.all(color: ink, width: 2),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Center(
-                      child: Text(
-                        '${p.number}',
-                        style: TextStyle(
-                          color: side.foreground,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                  ),
+                  Icon(Icons.open_in_full, size: 17, color: identity.color),
                   const SizedBox(width: 8),
-                  SizedBox(
-                    width: 31,
+                  const Flexible(
                     child: Text(
-                      p.role,
-                      style: const TextStyle(
+                      'AMPLIAR VISÃO E EDITAR POSICIONAMENTO',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w900,
+                        letterSpacing: .3,
                       ),
                     ),
                   ),
-                  Expanded(
-                    child: Slider(
-                      value: p.rating.toDouble(),
-                      min: 0,
-                      max: 100,
-                      divisions: 100,
-                      activeColor: side.color,
-                      inactiveColor: Colors.black12,
-                      onChanged: (v) => setState(() => p.rating = v.round()),
-                    ),
-                  ),
-                  Container(
-                    width: 43,
-                    padding: const EdgeInsets.symmetric(vertical: 7),
-                    decoration: BoxDecoration(
-                      color: p.rating >= 80 ? signalYellow : Colors.white,
-                      border: Border.all(color: ink, width: 2),
-                    ),
-                    child: Text(
-                      '${p.rating}',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontWeight: FontWeight.w900),
-                    ),
-                  ),
+                  const SizedBox(width: 6),
+                  const Icon(Icons.chevron_right, size: 18),
                 ],
               ),
-            );
-          },
+            ),
+          ),
         ),
+        Expanded(
+          child: Container(
+            color: const Color(0xFFE9E4CF),
+            padding: const EdgeInsets.all(10),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: SquadSetupPitch(
+                  players: _teams[team],
+                  formation: _formations[team],
+                  side: side,
+                  identity: identity,
+                  onPlayerTap: (index) => _editPlayer(team, index),
+                  onPlayerMoved: (index, position) =>
+                      _movePlayer(team, index, position),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Container(
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+          child: Row(
+            children: [
+              const Text(
+                'TODOS:',
+                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(width: 6),
+              for (final value in [50, 70, 85])
+                Padding(
+                  padding: const EdgeInsets.only(right: 5),
+                  child: ActionChip(
+                    label: Text('$value'),
+                    visualDensity: VisualDensity.compact,
+                    side: const BorderSide(color: ink, width: 2),
+                    shape: const RoundedRectangleBorder(),
+                    backgroundColor: Colors.white,
+                    onPressed: () => _setAll(team, value),
+                  ),
+                ),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Sortear atributos',
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  backgroundColor: identity.color,
+                  foregroundColor: identity.foreground,
+                  side: const BorderSide(color: ink, width: 2),
+                  shape: const RoundedRectangleBorder(),
+                ),
+                onPressed: () => _randomize(team),
+                icon: const Icon(Icons.casino_outlined, size: 18),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _formationSelector(int team) => Container(
+    color: Colors.white,
+    padding: const EdgeInsets.fromLTRB(11, 7, 9, 7),
+    child: Row(
+      children: [
+        Container(
+          width: 37,
+          height: 37,
+          decoration: BoxDecoration(
+            color: _identities[team].color,
+            border: Border.all(color: ink, width: 2),
+          ),
+          child: Icon(
+            Icons.grid_view_rounded,
+            color: _identities[team].foreground,
+            size: 19,
+          ),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '1º ESCOLHA A FORMAÇÃO',
+                style: TextStyle(
+                  fontSize: 8,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1,
+                ),
+              ),
+              DropdownButtonHideUnderline(
+                child: DropdownButton<TacticalFormation>(
+                  value: _formations[team],
+                  isDense: true,
+                  isExpanded: true,
+                  icon: const Icon(Icons.expand_more, color: ink),
+                  style: const TextStyle(
+                    color: ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                    fontFamily: 'monospace',
+                  ),
+                  items: _availableFormations
+                      .map(
+                        (formation) => DropdownMenuItem(
+                          value: formation,
+                          child: Text(formation.name),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (formation) {
+                    if (formation != null) _changeFormation(team, formation);
+                  },
+                ),
+              ),
+              Text(
+                _formations[team].style,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 8,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.black54,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _simulationFooter() => Container(
+    decoration: const BoxDecoration(
+      color: paper,
+      border: Border(top: BorderSide(color: ink, width: 3)),
+    ),
+    padding: const EdgeInsets.fromLTRB(11, 7, 11, 10),
+    child: SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'DURAÇÃO',
+                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(width: 9),
+              for (final length in MatchLength.values)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      key: ValueKey('match-length-${length.name}'),
+                      selected: _matchLength == length,
+                      showCheckmark: false,
+                      label: SizedBox(
+                        width: double.infinity,
+                        child: Text(
+                          '${length.label} · ${length.description}',
+                          textAlign: TextAlign.center,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      labelStyle: const TextStyle(
+                        fontSize: 8,
+                        fontWeight: FontWeight.w900,
+                      ),
+                      selectedColor: signalYellow,
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: ink, width: 2),
+                      shape: const RoundedRectangleBorder(),
+                      onSelected: (_) => setState(() => _matchLength = length),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Row(
+            children: [
+              const Text(
+                'SIMULAÇÕES',
+                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
+              ),
+              Expanded(
+                child: Slider(
+                  value: _simulationCount.toDouble(),
+                  min: 1,
+                  max: 100,
+                  divisions: 99,
+                  activeColor: signalRed,
+                  onChanged: (value) =>
+                      setState(() => _simulationCount = value.round()),
+                ),
+              ),
+              Container(
+                width: 45,
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                decoration: BoxDecoration(
+                  color: signalYellow,
+                  border: Border.all(color: ink, width: 2),
+                ),
+                child: Text(
+                  '$_simulationCount×',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w900),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          BrutalButton(
+            label: 'IR PARA O JOGO',
+            icon: Icons.arrow_forward,
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => MatchScreen(
+                  yellow: _teams[0],
+                  blue: _teams[1],
+                  yellowFormation: _formations[0],
+                  blueFormation: _formations[1],
+                  simulationCount: _simulationCount,
+                  yellowIdentity: _identities[0].copy(),
+                  blueIdentity: _identities[1].copy(),
+                  matchLength: _matchLength,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
-    ],
+    ),
   );
 }
