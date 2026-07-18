@@ -8,10 +8,12 @@ class FormationEditorScreen extends StatefulWidget {
     super.key,
     required this.formation,
     required this.side,
+    required this.identity,
     required this.players,
   });
   final TacticalFormation formation;
   final TeamSide side;
+  final TeamIdentity identity;
   final List<PlayerRating> players;
 
   @override
@@ -54,6 +56,7 @@ class _FormationEditorScreenState extends State<FormationEditorScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    key: const ValueKey('formation-editor-screen'),
     backgroundColor: paper,
     appBar: AppBar(
       backgroundColor: paper,
@@ -75,9 +78,9 @@ class _FormationEditorScreenState extends State<FormationEditorScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${widget.side.name} / BASE ${widget.formation.name}',
+                  '${widget.identity.name.toUpperCase()} / BASE ${widget.formation.name}',
                   style: TextStyle(
-                    color: widget.side.color,
+                    color: widget.identity.color,
                     fontSize: 11,
                     fontWeight: FontWeight.w900,
                   ),
@@ -137,7 +140,7 @@ class _FormationEditorScreenState extends State<FormationEditorScreen> {
                                       width: 38,
                                       height: 38,
                                       decoration: BoxDecoration(
-                                        color: widget.side.color,
+                                        color: widget.identity.color,
                                         shape: BoxShape.circle,
                                         border: Border.all(
                                           color: ink,
@@ -155,7 +158,7 @@ class _FormationEditorScreenState extends State<FormationEditorScreen> {
                                         child: Text(
                                           '${widget.players[i].number}',
                                           style: TextStyle(
-                                            color: widget.side.foreground,
+                                            color: widget.identity.foreground,
                                             fontSize: 11,
                                             fontWeight: FontWeight.w900,
                                           ),

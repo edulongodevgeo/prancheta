@@ -2,6 +2,33 @@ import 'dart:ui';
 
 enum TeamSide { yellow, blue }
 
+enum MatchLength {
+  quick30(
+    label: '30 SEG',
+    description: 'Rápida e intensa',
+    halfSeconds: 15,
+    paceMultiplier: 1.30,
+  ),
+  cadenced60(
+    label: '1 MIN',
+    description: 'Mais lenta e cadenciada',
+    halfSeconds: 30,
+    paceMultiplier: .92,
+  );
+
+  const MatchLength({
+    required this.label,
+    required this.description,
+    required this.halfSeconds,
+    required this.paceMultiplier,
+  });
+
+  final String label;
+  final String description;
+  final int halfSeconds;
+  final double paceMultiplier;
+}
+
 class TeamIdentity {
   TeamIdentity({required this.name, required this.color});
 
@@ -123,6 +150,7 @@ class MatchPlayer {
   final PlayerRating data;
   Offset position;
   Offset home;
+  Offset movementVelocity = Offset.zero;
   int foulsCommitted = 0;
   int yellowCards = 0;
   bool sentOff = false;

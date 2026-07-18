@@ -20,6 +20,7 @@ class MatchScreen extends StatefulWidget {
     required this.simulationCount,
     required this.yellowIdentity,
     required this.blueIdentity,
+    required this.matchLength,
   });
   final List<PlayerRating> yellow;
   final List<PlayerRating> blue;
@@ -28,6 +29,7 @@ class MatchScreen extends StatefulWidget {
   final int simulationCount;
   final TeamIdentity yellowIdentity;
   final TeamIdentity blueIdentity;
+  final MatchLength matchLength;
   @override
   State<MatchScreen> createState() => _MatchScreenState();
 }
@@ -52,6 +54,7 @@ class _MatchScreenState extends State<MatchScreen> {
       blueFormation: widget.blueFormation,
       yellowIdentity: widget.yellowIdentity,
       blueIdentity: widget.blueIdentity,
+      matchLength: widget.matchLength,
     );
     engine.addListener(_handleEngineEvent);
   }
@@ -111,6 +114,7 @@ class _MatchScreenState extends State<MatchScreen> {
           blueFormation: widget.blueFormation,
           yellowIdentity: widget.yellowIdentity,
           blueIdentity: widget.blueIdentity,
+          matchLength: widget.matchLength,
         );
         simulation.skipToEnd();
         _batchScores.add(

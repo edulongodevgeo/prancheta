@@ -48,7 +48,7 @@ jobs:
       - name: Publicar APK para download
         uses: actions/upload-artifact@v4
         with:
-          name: prancheta-futebol-v1.1.0-build-${{ github.run_number }}
+          name: prancheta-futebol-v1.2.0-build-${{ github.run_number }}
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30

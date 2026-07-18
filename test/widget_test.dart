@@ -66,6 +66,19 @@ void main() {
     expect(find.text('IR PARA O JOGO'), findsOneWidget);
   });
 
+  testWidgets('seleciona a partida cadenciada de um minuto', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const PranchetaApp());
+    await tester.tap(find.text('NOVA SIMULAÇÃO'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('match-length-cadenced60')));
+    await tester.pump();
+
+    expect(find.text('11 × 11\n1 MIN'), findsOneWidget);
+  });
+
   testWidgets('abre radar do goleiro a partir do campo', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -114,6 +127,25 @@ void main() {
     expect(find.text('Personalizada 1'), findsOneWidget);
   });
 
+  testWidgets('abre o campo ampliado para editar o posicionamento', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const PranchetaApp());
+    await tester.tap(find.text('NOVA SIMULAÇÃO'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('open-formation-editor-0')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('formation-editor-screen')),
+      findsOneWidget,
+    );
+    expect(find.text('ARRASTE OS 11 JOGADORES PELO GRID'), findsOneWidget);
+  });
+
   testWidgets('marca pergunta antes de retornar à home', (tester) async {
     await tester.pumpWidget(const PranchetaApp());
     await tester.tap(find.text('NOVA SIMULAÇÃO'));
@@ -152,6 +184,50 @@ void main() {
     engine.dispose();
   });
 
+  test('saída de bola mantém cada equipe em sua metade', () {
+    final engine = MatchEngine(yellow: defaultTeam(), blue: defaultTeam());
+    final starterId = engine.ball.ownerId;
+
+    for (final player in engine.players) {
+      if (player.id == starterId) {
+        expect(player.position, const Offset(.5, .5));
+      } else if (player.side == TeamSide.yellow) {
+        expect(player.position.dx, lessThan(.5));
+      } else {
+        expect(player.position.dx, greaterThan(.5));
+      }
+    }
+    engine.dispose();
+  });
+
+  testWidgets('jogador recompõe em direção à posição da formação', (
+    tester,
+  ) async {
+    final customPositions = [...tacticalFormations.first.positions];
+    customPositions[2] = const Offset(.24, .18);
+    final formation = TacticalFormation(
+      name: 'Teste tático',
+      style: 'Base personalizada',
+      roles: [...tacticalFormations.first.roles],
+      positions: customPositions,
+    );
+    final engine = MatchEngine(
+      yellow: defaultTeam(),
+      blue: defaultTeam(),
+      yellowFormation: formation,
+    );
+    final player = engine.players[2];
+    expect(player.home, const Offset(.24, .18));
+    player.position = const Offset(.90, .90);
+    final distanceBefore = (player.position - player.home).distance;
+
+    engine.toggle();
+    await tester.pump(const Duration(seconds: 2));
+
+    expect((player.position - player.home).distance, lessThan(distanceBefore));
+    engine.dispose();
+  });
+
   testWidgets('pula o restante e calcula o resultado final', (tester) async {
     final engine = MatchEngine(yellow: defaultTeam(), blue: defaultTeam());
     engine.skipToEnd();
@@ -159,6 +235,21 @@ void main() {
     expect(engine.isFinished, isTrue);
     expect(engine.half, 2);
     expect(engine.secondsLeft, 0);
+    engine.dispose();
+  });
+
+  test('configura dois tempos de trinta segundos no modo cadenciado', () {
+    final engine = MatchEngine(
+      yellow: defaultTeam(),
+      blue: defaultTeam(),
+      matchLength: MatchLength.cadenced60,
+    );
+
+    expect(engine.secondsLeft, 30);
+    expect(engine.matchLength.paceMultiplier, .92);
+    engine.skipToEnd();
+    expect(engine.isFinished, isTrue);
+    expect(engine.half, 2);
     engine.dispose();
   });
 

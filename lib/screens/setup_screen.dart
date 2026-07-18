@@ -4,6 +4,7 @@ import '../models/game_models.dart';
 import '../widgets/brutal_widgets.dart';
 import '../widgets/player_editor_dialog.dart';
 import '../widgets/squad_setup_pitch.dart';
+import 'formation_editor_screen.dart';
 import 'match_screen.dart';
 
 class SetupScreen extends StatefulWidget {
@@ -22,6 +23,7 @@ class _SetupScreenState extends State<SetupScreen>
   final List<TacticalFormation> _availableFormations = [...tacticalFormations];
   final _random = Random();
   int _simulationCount = 1;
+  MatchLength _matchLength = MatchLength.quick30;
 
   @override
   void initState() {
@@ -100,6 +102,37 @@ class _SetupScreenState extends State<SetupScreen>
       style: 'Posicionamento manual direto no campo',
       roles: [..._formations[team].roles],
       positions: [..._formations[team].positions]..[index] = position,
+    );
+    setState(() {
+      _availableFormations.removeWhere(
+        (formation) => formation.name == customName,
+      );
+      _availableFormations.add(custom);
+      _formations[team] = custom;
+    });
+  }
+
+  Future<void> _openFormationEditor(int team) async {
+    final edited = await showDialog<TacticalFormation>(
+      context: context,
+      useSafeArea: false,
+      builder: (_) => Dialog.fullscreen(
+        child: FormationEditorScreen(
+          formation: _formations[team],
+          side: TeamSide.values[team],
+          identity: _identities[team],
+          players: _teams[team],
+        ),
+      ),
+    );
+    if (edited == null || !mounted) return;
+
+    final customName = 'Personalizada ${team + 1}';
+    final custom = TacticalFormation(
+      name: customName,
+      style: 'Posicionamento manual no campo ampliado',
+      roles: [...edited.roles],
+      positions: [...edited.positions],
     );
     setState(() {
       _availableFormations.removeWhere(
@@ -248,8 +281,8 @@ class _SetupScreenState extends State<SetupScreen>
                 color: signalYellow,
                 border: Border.all(color: ink, width: 3),
               ),
-              child: const Text(
-                '11 × 11\n30 SEG',
+              child: Text(
+                '11 × 11\n${_matchLength.label}',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
               ),
@@ -366,6 +399,43 @@ class _SetupScreenState extends State<SetupScreen>
                 ),
               ),
             ],
+          ),
+        ),
+        Material(
+          color: Colors.white,
+          child: InkWell(
+            key: ValueKey('open-formation-editor-$team'),
+            onTap: () => _openFormationEditor(team),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: const BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: ink, width: 2),
+                  bottom: BorderSide(color: ink, width: 2),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.open_in_full, size: 17, color: identity.color),
+                  const SizedBox(width: 8),
+                  const Flexible(
+                    child: Text(
+                      'AMPLIAR VISÃO E EDITAR POSICIONAMENTO',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: .3,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(Icons.chevron_right, size: 18),
+                ],
+              ),
+            ),
           ),
         ),
         Expanded(
@@ -517,6 +587,44 @@ class _SetupScreenState extends State<SetupScreen>
           Row(
             children: [
               const Text(
+                'DURAÇÃO',
+                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(width: 9),
+              for (final length in MatchLength.values)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      key: ValueKey('match-length-${length.name}'),
+                      selected: _matchLength == length,
+                      showCheckmark: false,
+                      label: SizedBox(
+                        width: double.infinity,
+                        child: Text(
+                          '${length.label} · ${length.description}',
+                          textAlign: TextAlign.center,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      labelStyle: const TextStyle(
+                        fontSize: 8,
+                        fontWeight: FontWeight.w900,
+                      ),
+                      selectedColor: signalYellow,
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: ink, width: 2),
+                      shape: const RoundedRectangleBorder(),
+                      onSelected: (_) => setState(() => _matchLength = length),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Row(
+            children: [
+              const Text(
                 'SIMULAÇÕES',
                 style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
               ),
@@ -560,6 +668,7 @@ class _SetupScreenState extends State<SetupScreen>
                   simulationCount: _simulationCount,
                   yellowIdentity: _identities[0].copy(),
                   blueIdentity: _identities[1].copy(),
+                  matchLength: _matchLength,
                 ),
               ),
             ),

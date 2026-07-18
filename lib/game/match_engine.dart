@@ -14,10 +14,12 @@ class MatchEngine extends ChangeNotifier {
     TacticalFormation? blueFormation,
     TeamIdentity? yellowIdentity,
     TeamIdentity? blueIdentity,
+    this.matchLength = MatchLength.quick30,
   }) : identities = [
          yellowIdentity?.copy() ?? defaultTeamIdentities()[0],
          blueIdentity?.copy() ?? defaultTeamIdentities()[1],
        ] {
+    secondsLeft = matchLength.halfSeconds.toDouble();
     final squads = [yellow, blue];
     final formations = [
       yellowFormation ?? tacticalFormations.first,
@@ -43,16 +45,14 @@ class MatchEngine extends ChangeNotifier {
     _kickoff(TeamSide.yellow);
   }
 
-  static const int _gridColumns = 6;
-  static const int _gridRows = 5;
-
   final List<MatchPlayer> players = [];
   final List<TeamIdentity> identities;
+  final MatchLength matchLength;
   final Random _random = Random();
   MatchBall ball = MatchBall();
   Timer? _timer;
 
-  double secondsLeft = 15;
+  late double secondsLeft;
   int half = 1;
   bool isHalfTime = false;
   final score = [0, 0];
@@ -77,6 +77,7 @@ class MatchEngine extends ChangeNotifier {
   int? _lastShooterId;
   bool _isShot = false;
   bool _suppressNotifications = false;
+  double _motionTime = 0;
 
   String teamName(TeamSide side) => identities[side.index].name;
   Color teamColor(TeamSide side) => identities[side.index].color;
@@ -104,7 +105,7 @@ class MatchEngine extends ChangeNotifier {
   void restart() {
     _timer?.cancel();
     final needsOriginalSides = half == 2;
-    secondsLeft = 15;
+    secondsLeft = matchLength.halfSeconds.toDouble();
     half = 1;
     isHalfTime = false;
     score[0] = 0;
@@ -130,6 +131,7 @@ class MatchEngine extends ChangeNotifier {
     }
     isRunning = false;
     isFinished = false;
+    _motionTime = 0;
     // Volta aos lados originais caso a revanche comece após o segundo tempo.
     if (needsOriginalSides) _switchEnds();
     _announce('PRONTO PARA OUTRA PARTIDA');
@@ -143,7 +145,7 @@ class MatchEngine extends ChangeNotifier {
       if (_restartDelay <= 0) {
         isHalfTime = false;
         half = 2;
-        secondsLeft = 15;
+        secondsLeft = matchLength.halfSeconds.toDouble();
         _switchEnds();
         _kickoff(TeamSide.blue);
         _announce('COMEÇA O 2º TEMPO — LADOS INVERTIDOS!');
@@ -174,8 +176,9 @@ class MatchEngine extends ChangeNotifier {
       return;
     }
 
-    // O relógio continua real, mas ações, corridas e bola rodam 30% mais rápido.
-    final playDt = dt * 1.30;
+    // A opção curta é intensa; a de um minuto respira como um jogo cadenciado.
+    final playDt = dt * matchLength.paceMultiplier;
+    _motionTime += playDt;
     _actionCooldown -= playDt;
     final owner = ball.ownerId == null ? null : players[ball.ownerId!];
     if (owner != null) possessionSeconds[owner.side.index] += dt;
@@ -207,10 +210,10 @@ class MatchEngine extends ChangeNotifier {
     _notify();
   }
 
-  // O campo é dividido internamente em 6x5 territórios. Cada jogador prioriza
-  // sua célula de origem e as vizinhas; a nota aumenta a chance de ampliar o raio.
+  // A posição escolhida na formação é a âncora permanente do atleta.
+  // O bloco acompanha a bola sem perder o desenho tático; apenas o portador,
+  // o receptor e quem pressiona podem se afastar mais antes de recompor.
   void _movePlayers(MatchPlayer? owner, double dt) {
-    final ballCell = _cell(ball.position);
     final goalkeeperHasBall = owner?.data.role == 'GOL';
     for (final p in players) {
       if (p.sentOff) continue;
@@ -234,79 +237,150 @@ class MatchEngine extends ChangeNotifier {
           target = Offset(ownGoalX + _direction(p.side) * .035, target.dy);
         }
       } else {
-        final homeCell = _cell(p.home);
-        var allowedCells = 1;
-        final expansionChance = .05 + p.data.attributes.speed * .0065;
-        if (_random.nextDouble() < expansionChance) allowedCells = 2;
-
-        var desiredColumn = homeCell.$1;
-        var desiredRow = homeCell.$2;
         final attacking = owner?.side == p.side;
         final defending = owner != null && !attacking;
+        final receiving = ball.targetId == p.id;
+        final ballFromHome = ball.position - p.home;
+        final roleAdvance = switch (p.data.role) {
+          'CA' || 'SA' || 'PD' || 'PE' => .085,
+          'MEI' || 'MAT' || 'MD' || 'ME' || 'ALA' => .055,
+          'MC' || 'VOL' => .032,
+          _ => .014,
+        };
 
-        if (attacking) {
-          desiredColumn += _direction(p.side);
-          if (p.data.role == 'CA') desiredColumn += _direction(p.side);
-          if (const {'PD', 'PE', 'MD', 'ME', 'ALA'}.contains(p.data.role)) {
-            desiredRow = homeCell.$2;
-          }
-        } else if (defending) {
-          desiredColumn = ballCell.$1;
-          desiredRow = ballCell.$2;
-          if (p.data.role == 'ZAG' || p.data.role == 'VOL') {
-            desiredColumn = homeCell.$1 + _direction(p.side);
-          }
-        } else if (ball.targetId == p.id) {
-          desiredColumn = ballCell.$1;
-          desiredRow = ballCell.$2;
+        // A equipe se move como um bloco ao redor das coordenadas da formação.
+        // Laterais e pontas preservam mais sua faixa para manter a amplitude.
+        final isWide = const {
+          'LD',
+          'LE',
+          'PD',
+          'PE',
+          'MD',
+          'ME',
+          'ALA',
+        }.contains(p.data.role);
+        final followX = attacking ? .16 : (defending ? .22 : .10);
+        final followY = isWide ? .10 : (defending ? .20 : .15);
+        target =
+            p.home +
+            Offset(
+              ballFromHome.dx * followX +
+                  (attacking ? _direction(p.side) * roleAdvance : 0),
+              ballFromHome.dy * followY,
+            );
+
+        // Criadores acima da média flutuam entre linhas em trajetórias curvas.
+        // A liberdade nasce do drible, com técnica geral e velocidade como apoio.
+        final creativeSkill =
+            p.data.attributes.dribbling * .68 +
+            p.data.attributes.passing * .17 +
+            p.data.attributes.speed * .15;
+        final creativeFreedom = _clamp((creativeSkill - 64) / 36, 0, 1);
+        final attackingRoleFactor =
+            const {'ZAG', 'LD', 'LE', 'VOL'}.contains(p.data.role) ? .38 : 1.0;
+        if (attacking && creativeFreedom > 0) {
+          final phase =
+              _motionTime * (1.05 + p.data.attributes.speed * .006) +
+              p.id * 1.73;
+          final forwardFloat =
+              (sin(phase * .72) + sin(phase * .31 + 1.4) * .45) *
+              .036 *
+              creativeFreedom *
+              attackingRoleFactor;
+          final lateralFloat =
+              (cos(phase) + sin(phase * .43) * .55) *
+              .072 *
+              creativeFreedom *
+              attackingRoleFactor;
+          target += Offset(_direction(p.side) * forwardFloat, lateralFloat);
         }
 
-        desiredColumn = _limitCell(
-          desiredColumn,
-          homeCell.$1,
-          allowedCells,
-          _gridColumns,
-        );
-        desiredRow = _limitCell(
-          desiredRow,
-          homeCell.$2,
-          allowedCells,
-          _gridRows,
-        );
-        target = _cellCenter(desiredColumn, desiredRow);
-
-        // Pequena variação dentro do território evita linhas mecânicas.
-        target += Offset(
-          (ball.position.dx - .5) * .045,
-          (ball.position.dy - .5) * .055,
-        );
+        if (receiving) target = ball.position;
 
         if (ball.ownerId == p.id) {
+          final dribbleFreedom = _clamp(
+            (p.data.attributes.dribbling - 55) / 45,
+            0,
+            1,
+          );
+          final carryPhase = _motionTime * (2.1 + dribbleFreedom) + p.id;
           target = Offset(
-            _clamp(p.position.dx + _direction(p.side) * .045, .035, .965),
             _clamp(
-              p.position.dy + (_random.nextDouble() - .5) * .018,
+              p.position.dx +
+                  _direction(p.side) * (.035 + dribbleFreedom * .025),
+              .035,
+              .965,
+            ),
+            _clamp(
+              p.position.dy + sin(carryPhase) * .045 * dribbleFreedom,
               .055,
               .945,
             ),
           );
         }
 
-        // Jogadores bem avaliados pressionam um grid vizinho com mais frequência.
+        // Jogadores bem avaliados pressionam fora da âncora com mais frequência.
         final pressureSkill =
             p.data.attributes.defense * .72 + p.data.attributes.speed * .28;
         final pressureChance = .08 + pressureSkill * .006;
+        var pressing = false;
         if (defending &&
             _random.nextDouble() < pressureChance &&
             (p.position - ball.position).distance < .30) {
           target = ball.position;
+          pressing = true;
+        }
+
+        // Limite territorial: qualidade e velocidade permitem cobrir o grid
+        // vizinho, mas fora do lance o jogador volta ao ponto estratégico.
+        final mobility =
+            (p.data.attributes.speed * .65 + p.data.rating * .35) / 100;
+        final directlyInPlay = ball.ownerId == p.id || receiving || pressing;
+        final maxX = directlyInPlay
+            ? .28 + mobility * .08
+            : .13 + mobility * .06;
+        final maxY = directlyInPlay
+            ? .32 + mobility * .08
+            : .16 + mobility * .07;
+        target = Offset(
+          _clamp(
+            _clamp(target.dx, p.home.dx - maxX, p.home.dx + maxX),
+            .035,
+            .965,
+          ),
+          _clamp(
+            _clamp(target.dy, p.home.dy - maxY, p.home.dy + maxY),
+            .055,
+            .945,
+          ),
+        );
+
+        final distanceFromHome = (p.position - p.home).distance;
+        if (!directlyInPlay && distanceFromHome > .24 + mobility * .05) {
+          // Recomposição forte depois de uma pressão, corrida ou disputa.
+          target = Offset.lerp(target, p.home, .72)!;
         }
       }
 
       final delta = target - p.position;
-      final speed = (.08 + p.data.attributes.speed * .00135) * dt;
-      if (delta.distance > 0) {
-        p.position += delta / delta.distance * min(speed, delta.distance);
+      final maxSpeed = .08 + p.data.attributes.speed * .00135;
+      if (delta.distance > .001) {
+        final desiredVelocity = delta / delta.distance * maxSpeed;
+        final responsiveness = 4.0 + p.data.attributes.speed * .018;
+        final blend = 1 - exp(-responsiveness * dt);
+        p.movementVelocity = Offset.lerp(
+          p.movementVelocity,
+          desiredVelocity,
+          blend,
+        )!;
+        final step = p.movementVelocity * dt;
+        p.position += step.distance > delta.distance ? delta : step;
+      } else {
+        p.movementVelocity = Offset.lerp(
+          p.movementVelocity,
+          Offset.zero,
+          1 - exp(-6 * dt),
+        )!;
       }
 
       // Regra absoluta: o goleiro nunca sai de seu território.
@@ -316,6 +390,10 @@ class MatchEngine extends ChangeNotifier {
               ? _clamp(p.position.dx, .025, .13)
               : _clamp(p.position.dx, .87, .975),
           _clamp(p.position.dy, .34, .66),
+        );
+        p.movementVelocity = Offset(
+          p.movementVelocity.dx,
+          p.movementVelocity.dy * .75,
         );
       }
     }
@@ -441,23 +519,32 @@ class MatchEngine extends ChangeNotifier {
         ? owner.position.dx
         : 1 - owner.position.dx;
     final central = (owner.position.dy - .5).abs() < .24;
-    final inShootingZone = progress > .58 && central;
     final finishing = owner.data.attributes.finishing;
-    final eliteLongShot = progress > .48 && finishing >= 82;
+    final insideBox = progress > .82 && central;
+    final nearBox = progress > .72 && central;
+    final longShotSkill =
+        finishing * .80 +
+        owner.data.attributes.dribbling * .12 +
+        owner.data.attributes.passing * .08;
+    final eliteLongShot =
+        progress > .52 && central && !nearBox && longShotSkill >= 84;
 
-    // Chutar é prioridade no terço final. Bons finalizadores arriscam de mais longe.
-    final shotChance = inShootingZone
-        ? .42 + finishing * .0045
+    // O time trabalha a bola até perto da área. De longe, apenas atletas
+    // realmente especiais recebem uma probabilidade relevante de arriscar.
+    final shotChance = insideBox
+        ? .46 + finishing * .0038
+        : nearBox
+        ? .14 + finishing * .0030
         : eliteLongShot
-        ? .23 + finishing * .002
+        ? .04 + (longShotSkill - 84) * .013
         : 0.0;
     if (_random.nextDouble() < shotChance) {
-      _shoot(owner, longRange: progress < .62);
+      _shoot(owner, longRange: progress < .72);
       return;
     }
 
     final isWide = owner.position.dy < .27 || owner.position.dy > .73;
-    if (progress > .57 && isWide && _random.nextDouble() < .68) {
+    if (progress > .60 && isWide && _random.nextDouble() < .78) {
       _cross(owner);
       return;
     }
@@ -469,7 +556,12 @@ class MatchEngine extends ChangeNotifier {
       'LE',
       'VOL',
     }.contains(owner.data.role);
-    final longPassChance = isDefender ? .42 : .20;
+    // A construção curta é o comportamento normal; lançamentos continuam
+    // mais comuns entre defensores e bons passadores procurando a inversão.
+    final passing = owner.data.attributes.passing;
+    final longPassChance = isDefender
+        ? .30 + passing * .0012
+        : .08 + passing * .0008;
     if (_random.nextDouble() < longPassChance) {
       _pass(owner, long: true);
     } else {
@@ -574,10 +666,13 @@ class MatchEngine extends ChangeNotifier {
       .94,
     );
     final error = (1 - accuracy) * (long ? .32 : .18);
+    final lead =
+        _direction(owner.side) *
+        (long ? .035 + owner.data.attributes.passing * .00035 : .012);
     final aim =
         receiver.position +
         Offset(
-          (_random.nextDouble() - .5) * error,
+          lead + (_random.nextDouble() - .5) * error,
           (_random.nextDouble() - .5) * error,
         );
     _releasePass(
@@ -738,6 +833,14 @@ class MatchEngine extends ChangeNotifier {
     Offset spot,
     String label,
   ) {
+    if (kind == _RestartKind.goalKick) {
+      // No tiro de meta o desenho escolhido volta a ficar evidente.
+      for (final player in players) {
+        if (player.sentOff) continue;
+        player.position = player.home;
+        player.movementVelocity = Offset.zero;
+      }
+    }
     _restart = kind;
     _restartSide = side;
     _restartDelay = .65;
@@ -794,7 +897,8 @@ class MatchEngine extends ChangeNotifier {
 
   void _kickoff(TeamSide side, {bool preserveEvent = false}) {
     for (final p in players) {
-      p.position = p.home;
+      p.position = _kickoffPosition(p);
+      p.movementVelocity = Offset.zero;
     }
     final kickoffOptions =
         players
@@ -816,20 +920,19 @@ class MatchEngine extends ChangeNotifier {
     if (!preserveEvent) _announce('SAÍDA DE BOLA — ${teamName(side)}');
   }
 
-  (int, int) _cell(Offset point) => (
-    _clamp(
-      (point.dx * _gridColumns).floorToDouble(),
-      0,
-      _gridColumns - 1,
-    ).toInt(),
-    _clamp((point.dy * _gridRows).floorToDouble(), 0, _gridRows - 1).toInt(),
-  );
-
-  Offset _cellCenter(int column, int row) =>
-      Offset((column + .5) / _gridColumns, (row + .5) / _gridRows);
-
-  int _limitCell(int desired, int home, int radius, int count) =>
-      desired.clamp(max(0, home - radius), min(count - 1, home + radius));
+  Offset _kickoffPosition(MatchPlayer player) {
+    // Comprime temporariamente a formação dentro do campo defensivo. Assim,
+    // todos respeitam a linha central e se expandem para suas âncoras após o apito.
+    final attacksRight = _direction(player.side) > 0;
+    final distanceFromOwnGoal = attacksRight
+        ? player.home.dx
+        : 1 - player.home.dx;
+    final compressedDistance = .035 + distanceFromOwnGoal * .63;
+    final x = attacksRight
+        ? min(.48, compressedDistance)
+        : max(.52, 1 - compressedDistance);
+    return Offset(x, player.home.dy);
+  }
 
   double _clamp(double value, double low, double high) =>
       max(low, min(high, value));
@@ -862,6 +965,7 @@ class MatchEngine extends ChangeNotifier {
     for (final player in players) {
       player.home = Offset(1 - player.home.dx, player.home.dy);
       player.position = player.home;
+      player.movementVelocity = Offset.zero;
     }
   }
 
