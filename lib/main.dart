@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'screens/setup_screen.dart';
+import 'screens/home_screen.dart';
 
 void main() => runApp(const PranchetaApp());
 
@@ -33,7 +33,7 @@ class PranchetaApp extends StatelessWidget {
           labelLarge: TextStyle(fontWeight: FontWeight.w900, letterSpacing: .5),
         ),
       ),
-      home: const SetupScreen(),
+      home: const HomeScreen(),
     );
   }
 }

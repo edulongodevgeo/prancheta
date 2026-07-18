@@ -12,7 +12,12 @@ class MatchEngine extends ChangeNotifier {
     required List<PlayerRating> blue,
     TacticalFormation? yellowFormation,
     TacticalFormation? blueFormation,
-  }) {
+    TeamIdentity? yellowIdentity,
+    TeamIdentity? blueIdentity,
+  }) : identities = [
+         yellowIdentity?.copy() ?? defaultTeamIdentities()[0],
+         blueIdentity?.copy() ?? defaultTeamIdentities()[1],
+       ] {
     final squads = [yellow, blue];
     final formations = [
       yellowFormation ?? tacticalFormations.first,
@@ -42,6 +47,7 @@ class MatchEngine extends ChangeNotifier {
   static const int _gridRows = 5;
 
   final List<MatchPlayer> players = [];
+  final List<TeamIdentity> identities;
   final Random _random = Random();
   MatchBall ball = MatchBall();
   Timer? _timer;
@@ -71,6 +77,10 @@ class MatchEngine extends ChangeNotifier {
   int? _lastShooterId;
   bool _isShot = false;
   bool _suppressNotifications = false;
+
+  String teamName(TeamSide side) => identities[side.index].name;
+  Color teamColor(TeamSide side) => identities[side.index].color;
+  Color teamForeground(TeamSide side) => identities[side.index].foreground;
 
   int get yellowPossession {
     final total = possessionSeconds[0] + possessionSeconds[1];
@@ -157,7 +167,7 @@ class MatchEngine extends ChangeNotifier {
         _announce(
           score[0] == score[1]
               ? 'FIM DE JOGO — EMPATE!'
-              : 'FIM DE JOGO — ${score[0] > score[1] ? 'AMARELOS' : 'AZUIS'} VENCEM!',
+              : 'FIM DE JOGO — ${teamName(score[0] > score[1] ? TeamSide.yellow : TeamSide.blue)} VENCE!',
         );
       }
       _notify();
@@ -226,7 +236,7 @@ class MatchEngine extends ChangeNotifier {
       } else {
         final homeCell = _cell(p.home);
         var allowedCells = 1;
-        final expansionChance = .05 + p.data.rating * .0065;
+        final expansionChance = .05 + p.data.attributes.speed * .0065;
         if (_random.nextDouble() < expansionChance) allowedCells = 2;
 
         var desiredColumn = homeCell.$1;
@@ -283,7 +293,9 @@ class MatchEngine extends ChangeNotifier {
         }
 
         // Jogadores bem avaliados pressionam um grid vizinho com mais frequência.
-        final pressureChance = .08 + p.data.rating * .006;
+        final pressureSkill =
+            p.data.attributes.defense * .72 + p.data.attributes.speed * .28;
+        final pressureChance = .08 + pressureSkill * .006;
         if (defending &&
             _random.nextDouble() < pressureChance &&
             (p.position - ball.position).distance < .30) {
@@ -292,7 +304,7 @@ class MatchEngine extends ChangeNotifier {
       }
 
       final delta = target - p.position;
-      final speed = (.08 + p.data.rating * .00135) * dt;
+      final speed = (.08 + p.data.attributes.speed * .00135) * dt;
       if (delta.distance > 0) {
         p.position += delta / delta.distance * min(speed, delta.distance);
       }
@@ -339,13 +351,41 @@ class MatchEngine extends ChangeNotifier {
 
     if (challengers.isNotEmpty) {
       final tackler = challengers.first;
-      final ratingEdge = tackler.data.rating - owner.data.rating;
+      final tacklerSkill = tackler.data.attributes.defense;
+      final ownerSkill = _ballSkill(owner);
+
+      // O drible confronta controle e velocidade com defesa e velocidade.
+      // Ao vencer, o portador rompe a marcação e ganha espaço antes da próxima ação.
+      final dribblePower =
+          owner.data.attributes.dribbling * .76 +
+          owner.data.attributes.speed * .24 +
+          _random.nextDouble() * 24;
+      final challengePower =
+          tackler.data.attributes.defense * .82 +
+          tackler.data.attributes.speed * .18 +
+          _random.nextDouble() * 24;
+      if (dribblePower > challengePower + 3) {
+        owner.position = Offset(
+          _clamp(owner.position.dx + _direction(owner.side) * .035, .04, .96),
+          _clamp(
+            owner.position.dy + (_random.nextDouble() - .5) * .035,
+            .05,
+            .95,
+          ),
+        );
+        ball.position = owner.position;
+        _announce('#${owner.data.number} PASSOU PELO MARCADOR NO DRIBLE!');
+        _actionCooldown = .12 + _random.nextDouble() * .10;
+        return;
+      }
+
+      final ratingEdge = tacklerSkill - ownerSkill;
       final foulChance = _clamp(.045 + ratingEdge.abs() * .0012, .04, .13);
       if (_random.nextDouble() < foulChance) {
         fouls[tackler.side.index]++;
         tackler.foulsCommitted++;
         var cardText = '';
-        final ratingGap = (tackler.data.rating - owner.data.rating).abs();
+        final ratingGap = (tacklerSkill - ownerSkill).abs();
         final eligibleForCard =
             ratingGap > 10 &&
             tackler.foulsCommitted > 2 &&
@@ -374,21 +414,21 @@ class MatchEngine extends ChangeNotifier {
               ? Offset(_direction(owner.side) > 0 ? .86 : .14, .5)
               : owner.position,
           (insideBox
-                  ? 'PÊNALTI PARA ${owner.side.name}!'
-                  : 'FALTA! TIRO LIVRE PARA ${owner.side.name}') +
+                  ? 'PÊNALTI PARA ${teamName(owner.side)}!'
+                  : 'FALTA! TIRO LIVRE PARA ${teamName(owner.side)}') +
               cardText,
         );
         return;
       }
 
       // A nota é o principal fator da dividida, com pequena incerteza esportiva.
-      final ownerPower = owner.data.rating + 12 + _random.nextDouble() * 28;
-      final tacklerPower = tackler.data.rating + _random.nextDouble() * 28;
+      final ownerPower = ownerSkill + 12 + _random.nextDouble() * 28;
+      final tacklerPower = tacklerSkill + _random.nextDouble() * 28;
       if (tacklerPower > ownerPower) {
         ball.ownerId = tackler.id;
         _lastTouchSide = tackler.side;
         _announce(
-          '#${tackler.data.number} ${tackler.side.name} VENCEU A DIVIDIDA',
+          '#${tackler.data.number} ${teamName(tackler.side)} VENCEU A DIVIDIDA',
         );
       } else {
         _announce('#${owner.data.number} PROTEGEU A BOLA');
@@ -402,13 +442,14 @@ class MatchEngine extends ChangeNotifier {
         : 1 - owner.position.dx;
     final central = (owner.position.dy - .5).abs() < .24;
     final inShootingZone = progress > .58 && central;
-    final eliteLongShot = progress > .48 && owner.data.rating >= 82;
+    final finishing = owner.data.attributes.finishing;
+    final eliteLongShot = progress > .48 && finishing >= 82;
 
     // Chutar é prioridade no terço final. Bons finalizadores arriscam de mais longe.
     final shotChance = inShootingZone
-        ? .42 + owner.data.rating * .0045
+        ? .42 + finishing * .0045
         : eliteLongShot
-        ? .23 + owner.data.rating * .002
+        ? .23 + finishing * .002
         : 0.0;
     if (_random.nextDouble() < shotChance) {
       _shoot(owner, longRange: progress < .62);
@@ -444,7 +485,8 @@ class MatchEngine extends ChangeNotifier {
     ball.ownerId = null;
     ball.targetId = null;
 
-    final accuracy = .42 + shooter.data.rating * .0052 - (longRange ? .10 : 0);
+    final finishing = shooter.data.attributes.finishing;
+    final accuracy = .42 + finishing * .0052 - (longRange ? .10 : 0);
     final onTarget = _random.nextDouble() < accuracy;
     final targetY = onTarget
         ? .40 + _random.nextDouble() * .20
@@ -454,7 +496,7 @@ class MatchEngine extends ChangeNotifier {
     final target = Offset(_direction(shooter.side) > 0 ? 1.03 : -.03, targetY);
     final delta = target - shooter.position;
     ball.velocity =
-        delta / max(delta.distance, .001) * (1.05 + shooter.data.rating * .004);
+        delta / max(delta.distance, .001) * (1.05 + finishing * .004);
     _announce(
       longRange
           ? 'BOMBA DE LONGE DO #${shooter.data.number}!'
@@ -481,7 +523,11 @@ class MatchEngine extends ChangeNotifier {
                   }.contains(p.data.role),
             )
             .toList()
-          ..sort((a, b) => b.data.rating.compareTo(a.data.rating));
+          ..sort(
+            (a, b) => b.data.attributes.finishing.compareTo(
+              a.data.attributes.finishing,
+            ),
+          );
     final receiver = targets[_random.nextInt(min(3, targets.length))];
     final boxX = _direction(owner.side) > 0 ? .86 : .14;
     final aim = Offset(boxX, .40 + _random.nextDouble() * .20);
@@ -490,7 +536,7 @@ class MatchEngine extends ChangeNotifier {
       receiver,
       aim,
       .72,
-      .52 + owner.data.rating * .004,
+      .52 + owner.data.attributes.passing * .004,
       'CRUZAMENTO DO #${owner.data.number}!',
     );
   }
@@ -511,17 +557,19 @@ class MatchEngine extends ChangeNotifier {
       final advanceB =
           _direction(owner.side) * (b.position.dx - owner.position.dx);
       final scoreA = long
-          ? advanceA * 2 + a.data.rating * .004
+          ? advanceA * 2 + _receivingSkill(a) * .004
           : -(a.position - owner.position).distance + advanceA * .4;
       final scoreB = long
-          ? advanceB * 2 + b.data.rating * .004
+          ? advanceB * 2 + _receivingSkill(b) * .004
           : -(b.position - owner.position).distance + advanceB * .4;
       return scoreB.compareTo(scoreA);
     });
     final receiver = mates[_random.nextInt(min(long ? 4 : 3, mates.length))];
     final distance = (receiver.position - owner.position).distance;
     final accuracy = _clamp(
-      .48 + owner.data.rating * .0048 - distance * (long ? .20 : .09),
+      .48 +
+          owner.data.attributes.passing * .0048 -
+          distance * (long ? .20 : .09),
       .42,
       .94,
     );
@@ -586,7 +634,7 @@ class MatchEngine extends ChangeNotifier {
           _RestartKind.corner,
           attackingSide,
           spot,
-          'ESCANTEIO PARA ${attackingSide.name}!',
+          'ESCANTEIO PARA ${teamName(attackingSide)}!',
         );
       } else {
         final spot = Offset(ball.position.dx > 1 ? .92 : .08, .5);
@@ -594,7 +642,7 @@ class MatchEngine extends ChangeNotifier {
           _RestartKind.goalKick,
           defendingSide,
           spot,
-          'TIRO DE META PARA ${defendingSide.name}',
+          'TIRO DE META PARA ${teamName(defendingSide)}',
         );
       }
       return;
@@ -613,7 +661,7 @@ class MatchEngine extends ChangeNotifier {
         _RestartKind.throwIn,
         side,
         spot,
-        'LATERAL PARA ${side.name}',
+        'LATERAL PARA ${teamName(side)}',
       );
       return;
     }
@@ -624,14 +672,19 @@ class MatchEngine extends ChangeNotifier {
         )
         .toList();
     if (nearby.isNotEmpty) {
-      nearby.sort((a, b) {
-        final aPower = a.data.rating + _random.nextDouble() * 22;
-        final bPower = b.data.rating + _random.nextDouble() * 22;
-        return bPower.compareTo(aPower);
-      });
-      ball.ownerId = nearby.first.id;
+      final candidates =
+          nearby
+              .map(
+                (player) => MapEntry(
+                  player,
+                  _looseBallSkill(player) + _random.nextDouble() * 22,
+                ),
+              )
+              .toList()
+            ..sort((a, b) => b.value.compareTo(a.value));
+      ball.ownerId = candidates.first.key.id;
       ball.targetId = null;
-      _lastTouchSide = nearby.first.side;
+      _lastTouchSide = candidates.first.key.side;
       _actionCooldown = .14 + _random.nextDouble() * .16;
     }
   }
@@ -639,9 +692,9 @@ class MatchEngine extends ChangeNotifier {
   void _resolveShot(TeamSide attackingSide) {
     final shooter = _lastShooterId == null ? null : players[_lastShooterId!];
     final keeper = players[attackingSide == TeamSide.yellow ? 11 : 0];
-    final shooterRating = shooter?.data.rating ?? 60;
+    final shooterRating = shooter?.data.attributes.finishing ?? 60;
     final saveChance = _clamp(
-      .28 + (keeper.data.rating - shooterRating) * .006,
+      .28 + (keeper.data.attributes.goalkeeping - shooterRating) * .006,
       .10,
       .67,
     );
@@ -672,7 +725,7 @@ class MatchEngine extends ChangeNotifier {
     }
 
     score[attackingSide.index]++;
-    _announce('GOOOOOOL DOS ${attackingSide.name}!');
+    _announce('GOOOOOOL — ${teamName(attackingSide)}!');
     _kickoff(
       attackingSide == TeamSide.yellow ? TeamSide.blue : TeamSide.yellow,
       preserveEvent: true,
@@ -760,7 +813,7 @@ class MatchEngine extends ChangeNotifier {
     _isShot = false;
     _restart = _RestartKind.none;
     _actionCooldown = .28;
-    if (!preserveEvent) _announce('SAÍDA DE BOLA DOS ${side.name}');
+    if (!preserveEvent) _announce('SAÍDA DE BOLA — ${teamName(side)}');
   }
 
   (int, int) _cell(Offset point) => (
@@ -780,6 +833,19 @@ class MatchEngine extends ChangeNotifier {
 
   double _clamp(double value, double low, double high) =>
       max(low, min(high, value));
+
+  double _ballSkill(MatchPlayer player) =>
+      player.data.attributes.dribbling * .55 +
+      player.data.attributes.speed * .20 +
+      player.data.attributes.passing * .15 +
+      player.data.attributes.finishing * .10;
+
+  double _receivingSkill(MatchPlayer player) =>
+      player.data.attributes.speed * .55 +
+      player.data.attributes.finishing * .45;
+
+  double _looseBallSkill(MatchPlayer player) =>
+      player.data.attributes.defense * .65 + player.data.attributes.speed * .35;
 
   int _direction(TeamSide side) {
     final firstHalfDirection = side == TeamSide.yellow ? 1 : -1;
